@@ -16,7 +16,9 @@ Die Dateien brauchen eine https-Adresse (statisches Hosting, kein Build-Schritt)
 
 - Nach jeder Änderung `VERSION` in `sw.js` erhöhen, sonst behalten die Tablets die alte Fassung.
 - Bildersammlung: Bilder in `bilder/` ablegen und in `bilder/liste.json` eintragen, Format `{"datei": "ohr.png", "name": "Ohr", "nachweis": "Urheber, Lizenz"}`.
-- Test: `node tests/test.js` (braucht Playwright mit Chromium und Python 3).
+- Test: `node tests/test.js` (braucht Python 3 und Playwright mit Chromium, einmalig: `npm install --no-save --no-package-lock playwright@1.63.0` und `npx playwright install chromium`). Falsche Ergebnisse, Seitenfehler und Abbrüche beenden ihn mit Fehlercode 1 und stehen am Ende der Ausgabe.
+- Neue Prüfungen mit `pruefe('Name', Ergebnis, erwarteter Wert)` ergänzen, für jede weitere Seite `horche(seite, 'Name')` aufrufen.
+- GitHub führt den Test bei jedem Pull Request und bei jedem Push auf `main` aus (`.github/workflows/test.yml`). Erst zusammenführen, wenn er grün ist: Die Veröffentlichung wartet nicht auf den Test.
 
 ## Stand
 
