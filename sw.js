@@ -1,5 +1,5 @@
 // Legt die App auf dem Gerät ab, damit sie ohne WLAN startet. Bei Änderungen VERSION erhöhen.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CORE = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'bilder/liste.json'];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(VERSION);

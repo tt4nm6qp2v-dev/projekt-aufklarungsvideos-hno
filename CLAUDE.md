@@ -20,6 +20,6 @@ Zuerst README.md lesen (Zweck, Einrichtung, Test, Stand). Antworten und Texte au
 
 ## Offen
 
-- Probeaufnahme auf einem echten iPad, danach auf Samsung
-- Bilder zum Hörgeräte-Film heraussuchen
+- Probeaufnahme auf iPhone oder iPad, danach Abspieltest auf einem Android-Tablet (Lenovo Idea Tab)
+- Hörgeräte-Film: 4 Grafiken liegen in `bilder/` und warten auf fachliche Prüfung durch den Arzt; Fotos von Hörgeräten fehlen noch
 - Exportierte Einzelvideos enthalten Logo und Bilder noch nicht

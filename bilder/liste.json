@@ -1,1 +1,22 @@
-[]
+[
+  {
+    "datei": "ohr-querschnitt.png",
+    "name": "Ohr im Querschnitt",
+    "nachweis": "Grafik: Servier Medical Art, CC BY 3.0"
+  },
+  {
+    "datei": "mittelohr-innenohr.png",
+    "name": "Gehörknöchelchen und Hörschnecke",
+    "nachweis": "Grafik: Servier Medical Art, CC BY 3.0, Beschriftung übersetzt"
+  },
+  {
+    "datei": "hoertest-diagramm.png",
+    "name": "Hörtest: normal und schwerhörig",
+    "nachweis": "Schematische Darstellung"
+  },
+  {
+    "datei": "ablauf-hoergeraet.png",
+    "name": "Der Weg zum Hörgerät in 4 Schritten",
+    "nachweis": ""
+  }
+]

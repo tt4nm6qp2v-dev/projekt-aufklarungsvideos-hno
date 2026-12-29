@@ -20,4 +20,9 @@ Die Dateien brauchen eine https-Adresse (statisches Hosting, kein Build-Schritt)
 
 ## Stand
 
-Im Chromium-Browser mit simulierter Kamera getestet, noch nicht auf einem echten iPad oder Samsung-Tablet. Die Bildersammlung ist noch leer.
+Im Chromium-Browser mit simulierter Kamera getestet, noch nicht auf einem echten iPad oder Samsung-Tablet.
+
+## Bildnachweise
+
+- `ohr-querschnitt.png`, `mittelohr-innenohr.png`: [Servier Medical Art](https://smart.servier.com), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), über [Bioicons](https://bioicons.com). Beim zweiten Bild wurde die Beschriftung ins Deutsche übersetzt.
+- `hoertest-diagramm.png`, `ablauf-hoergeraet.png`: eigene Darstellungen
