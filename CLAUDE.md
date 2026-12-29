@@ -22,4 +22,4 @@ Zuerst README.md lesen (Zweck, Einrichtung, Test, Stand). Antworten und Texte au
 
 - Probeaufnahme auf iPhone oder iPad, danach Abspieltest auf einem Android-Tablet (Lenovo Idea Tab)
 - Hörgeräte-Film: 4 Grafiken liegen in `bilder/` und warten auf fachliche Prüfung durch den Arzt; Fotos von Hörgeräten fehlen noch
-- Exportierte Einzelvideos enthalten Logo und Bilder noch nicht
+- „Film als Video sichern“ enthält Logo, Bilder mit Nachweis und Schlusshinweis (Aufzeichnung in Echtzeit, `exportFilm()` in `app.js`). Noch auf echtem iPad und Android-Tablet prüfen: Teilen, MP4, Ton synchron

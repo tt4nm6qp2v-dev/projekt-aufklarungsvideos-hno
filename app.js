@@ -46,10 +46,20 @@ const hash = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256',
 const DEFAULTS = { practice: 'Aufklärungsvideos', areas: ['Erkrankung & Behandlung', 'Operationen'] };
 const TOPICS = [['Hörgeräteversorgung', 0], ['Schlafapnoe (OSAS): Therapieoptionen', 0], ['Allergiebehandlung', 0], ['Adenotonsillotomie (ATO) bei Kindern', 1], ['Nasenscheidewandkorrektur', 1], ['Nasenmuschelverkleinerung', 1], ['Nasennebenhöhlenoperation', 1]];
 const settings = async () => ({ ...DEFAULTS, ...(await get('meta', 'settings')) });
-const logoImg = s => /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.logo || '') ? `<img class="logo" src="${s.logo}" alt="Praxislogo">` : '';
+const logoOk = s => /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(s.logo || '');
+const logoImg = s => logoOk(s) ? `<img class="logo" src="${s.logo}" alt="Praxislogo">` : '';
 const films = async () => (await all('films')).sort((a, b) => a.order - b.order);
 const newFilm = (title, area, order) => ({ id: uid(), title, area, order, visible: true, script: '', dur: 0, thumb: '', hasVideo: false, pics: [] });
 const save = f => put('films', f.id, f);
+
+// Schlusshinweis, gleich in der Wiedergabe und im gesicherten Video
+const END = ['Haben Sie noch Fragen?', 'Dieses Video ersetzt nicht das persönliche Gespräch.', 'Besprechen Sie Ihre Fragen gleich mit Ihrer Ärztin oder Ihrem Arzt.'];
+async function filmPics(f) {
+  const pics = [];
+  for (const p of f.pics) { const b = await get('blobs', p.id); if (b && p.end > p.start) pics.push({ ...p, blob: b }); }
+  return pics;
+}
+const picAt = (pics, t) => pics.find(p => t >= p.start && t < p.end) || null;
 
 /* ---------- Patientenansicht ---------- */
 async function home() {
@@ -64,8 +74,7 @@ async function home() {
 async function play(id, back) {
   const f = await get('films', id), blob = await get('blobs', id), s = await settings();
   if (!blob) return toast('Der Film wurde nicht gefunden.');
-  const pics = [];
-  for (const p of f.pics) { const b = await get('blobs', p.id); if (b && p.end > p.start) pics.push({ ...p, blob: b }); }
+  const pics = await filmPics(f);
   show(`<div class="stage" id="st"><video id="v" playsinline></video><figure><img id="pi" alt=""><figcaption id="pc"></figcaption></figure>${logoImg(s)}
   <div class="bar top"><button id="bk">Zurück zum Menü</button></div>
   <div class="bar"><button id="pp" class="p">Pause</button><input id="sk" type="range" min="0" max="${f.dur || 1}" step="0.1" value="0" aria-label="Position"><span id="tm"></span></div></div>`);
@@ -76,14 +85,14 @@ async function play(id, back) {
   v.onplay = () => $('pp').textContent = 'Pause'; v.onpause = () => $('pp').textContent = 'Weiter';
   on('sk', 'input', e => { v.currentTime = +e.target.value; });
   v.ontimeupdate = () => {
-    const t = v.currentTime, p = pics.find(p => t >= p.start && t < p.end) || null;
+    const t = v.currentTime, p = picAt(pics, t);
     $('sk').value = t; $('tm').textContent = mmss(t) + ' / ' + mmss(f.dur);
     if (p !== cur) { cur = p; $('st').classList.toggle('pic', !!p); if (p) { $('pi').src = urls.get(p.id); $('pc').textContent = p.credit || ''; } }
   };
   v.onerror = () => toast('Dieses Videoformat kann das Gerät nicht abspielen. Bitte MP4 verwenden.');
   v.onended = () => {
     const d = document.createElement('div'); d.className = 'end';
-    d.innerHTML = '<h1>Haben Sie noch Fragen?</h1><p>Dieses Video ersetzt nicht das persönliche Gespräch.<br>Besprechen Sie Ihre Fragen gleich mit Ihrer Ärztin oder Ihrem Arzt.</p><button id="eb">Zurück zum Menü</button>';
+    d.innerHTML = `<h1>${END[0]}</h1><p>${END[1]}<br>${END[2]}</p><button id="eb">Zurück zum Menü</button>`;
     $('st').append(d); on('eb', 'click', back);
     const t = setTimeout(back, 12000); cleanup.push(() => clearTimeout(t));
   };
@@ -223,8 +232,8 @@ async function edit(id) {
   if (f.hasVideo) {
     on('pl', 'click', async () => { await keep(); play(id, () => edit(id)); });
     const blob = await get('blobs', id); // vorab laden, damit Teilen direkt auf den Tipp folgt
-    const t = blob.type || 'video/mp4', nm = f.title.replace(/[^\wäöüÄÖÜß -]/g, '');
-    on('ex', 'click', () => shareFile(blob, nm + (t.includes('webm') ? '.webm' : t.includes('quicktime') ? '.mov' : '.mp4')));
+    const nm = f.title.replace(/[^\wäöüÄÖÜß -]/g, '');
+    on('ex', 'click', async () => { const k = keep(); await exportFilm(f, blob); await k; }); // ohne Warten davor, sonst sperrt das iPad den Ton
     packButton('xo', () => makePack([id], false), nm + '.avpaket');
   }
   confirmTap('rm', async () => { for (const p of f.pics) await del('blobs', p.id); await del('blobs', id); await del('films', id); admin(); });
@@ -270,6 +279,117 @@ function packButton(id, make, name) {
     b.disabled = true; b.textContent = 'Paket wird erstellt …';
     try { pack = await make(); b.textContent = 'Paket jetzt senden oder sichern'; } finally { b.disabled = false; }
   });
+}
+
+/* ---------- Film als Video sichern ----------
+   Der Film läuft einmal in Echtzeit durch, wird mit Bildern und Logo auf eine Zeichenfläche gemalt und samt Ton neu aufgezeichnet.
+   Alle Maße beziehen sich auf 1280 × 720 und entsprechen der Darstellung in play(). */
+const recType = () => ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+const FONT = 'system-ui,-apple-system,Roboto,sans-serif';
+function box(g, x, y, w, h, r) { g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+// Bild vollständig (contain) oder formatfüllend (cover) in ein Feld zeichnen
+function fit(g, i, iw, ih, x, y, w, h, cover) {
+  if (!iw || !ih) return;
+  const k = Math[cover ? 'max' : 'min'](w / iw, h / ih);
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.drawImage(i, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k); g.restore();
+}
+function drawPic(g, p) {
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 1280, 720);
+  g.font = '16px ' + FONT; g.fillStyle = '#333'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  const lines = []; let l = '';
+  for (const w of (p.credit || '').split(/\s+/).filter(Boolean)) { const n = l ? l + ' ' + w : w; if (l && g.measureText(n).width > 825) { lines.push(l); l = w; } else l = n; }
+  if (l) lines.push(l);
+  const bottom = 690 - lines.length * 22;
+  lines.forEach((t, i) => g.fillText(t, 51, bottom + 22 * (i + 1), 825));
+  fit(g, p.img, p.img.naturalWidth, p.img.naturalHeight, 51, 30, 825, bottom - 30);
+}
+function drawFilm(g, v, slide, logo) {
+  if (slide) {
+    g.drawImage(slide, 0, 0, 1280, 720);
+    g.save(); g.shadowColor = '#0006'; g.shadowBlur = 14; g.shadowOffsetY = 2; g.fillStyle = '#000'; box(g, 927, 513, 333, 187, 12); g.fill(); g.restore();
+    g.save(); box(g, 927, 513, 333, 187, 12); g.clip(); fit(g, v, v.videoWidth, v.videoHeight, 927, 513, 333, 187, true); g.restore();
+  } else { g.fillStyle = '#000'; g.fillRect(0, 0, 1280, 720); fit(g, v, v.videoWidth, v.videoHeight, 0, 0, 1280, 720); }
+  if (logo) {
+    const w = Math.min(200, 52 * logo.naturalWidth / logo.naturalHeight + 12);
+    g.fillStyle = '#ffffffd9'; box(g, 1260 - w, 16, w, 64, 12); g.fill();
+    fit(g, logo, logo.naturalWidth, logo.naturalHeight, 1266 - w, 22, w - 12, 52);
+  }
+}
+function drawEnd(g) {
+  g.fillStyle = '#0f4c5c'; g.fillRect(0, 0, 1280, 720); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 54px ' + FONT; g.fillText(END[0], 640, 270, 1200);
+  g.font = '30px ' + FONT; g.fillText(END[1], 640, 370, 1200); g.fillText(END[2], 640, 418, 1200);
+}
+async function exportFilm(f, blob) {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return toast('Dieser Browser kann den Film nicht als Video sichern.');
+  show(`<div class="stage"><video id="v" playsinline style="width:2px;height:2px;opacity:.01"></video><canvas id="cv" style="position:absolute;width:100%;height:calc(100% - 90px);object-fit:contain"></canvas>
+  <div class="bar"><button id="bk">Abbrechen</button><button class="p" id="we" hidden>Fortsetzen</button><button class="p" id="sh" hidden>Video jetzt senden oder sichern</button><span id="tm">Video wird vorbereitet …</span></div></div>`);
+  const v = $('v'), ac = new (window.AudioContext || webkitAudioContext)(), out = ac.createMediaStreamDestination();
+  let alive = true, state = 'load', left = 8, last = 0, rec, fail, broken = new Promise((_, no) => { fail = no; });
+  broken.catch(() => { });
+  cleanup.push(() => { alive = false; fail(Error('abgebrochen')); if (rec && rec.state !== 'inactive') rec.stop(); v.pause(); v.removeAttribute('src'); ac.close().catch(() => { }); awake(false); });
+  on('bk', 'click', () => edit(f.id));
+  try {
+    // Ton und Wiedergabe sofort beim Tipp freischalten, der Ton geht nur in die Aufzeichnung
+    ac.createMediaElementSource(v).connect(out);
+    v.onerror = () => fail(Error('Dieses Videoformat kann das Gerät nicht abspielen. Bitte MP4 verwenden.'));
+    const resumed = ac.resume(); v.src = url(blob); const started = v.play();
+    await Promise.race([Promise.all([resumed, started]), broken, wait(20000).then(() => { throw Error('Der Film lässt sich nicht laden.'); })]);
+    v.pause(); await Promise.race([new Promise(ok => { v.onseeked = ok; v.currentTime = 0; }), broken, wait(4000)]);
+    const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+    const s = await settings(), logo = logoOk(s) ? await load(s.logo) : null, pics = await filmPics(f);
+    for (const p of pics) p.img = await load(url(p.blob)).catch(() => { throw Error(`Das Bild „${p.name}“ ist nicht lesbar.`); });
+    if (!alive) return;
+    const cv = $('cv'), H = v.videoHeight >= 1080 ? 1080 : 720; cv.height = H; cv.width = H * 16 / 9;
+    const g = cv.getContext('2d'), slide = document.createElement('canvas'), sg = slide.getContext('2d'); slide.width = cv.width; slide.height = H;
+    g.scale(H / 720, H / 720); sg.scale(H / 720, H / 720);
+    let cur = null;
+    const draw = () => {
+      if (state === 'end') return drawEnd(g);
+      const p = picAt(pics, v.currentTime); if (p && p !== cur) drawPic(sg, p); cur = p;
+      drawFilm(g, v, p && slide, logo);
+    };
+    draw(); awake(true);
+    const type = recType(), chunks = [];
+    rec = new MediaRecorder(new MediaStream([...cv.captureStream(30).getVideoTracks(), ...out.stream.getAudioTracks()]), { mimeType: type, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128000 });
+    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    rec.onerror = () => fail(Error('Die Aufzeichnung wurde unterbrochen.'));
+    const stopped = new Promise(ok => { rec.onstop = ok; });
+    // Wechselt man die App oder kommt ein Anruf, halten Film und Aufzeichnung gemeinsam an.
+    let held = false;
+    const halt = () => { if (!alive || held || state === 'done') return; held = true; if (rec.state === 'recording') rec.pause(); v.pause(); $('we').hidden = false; };
+    const go = async () => {
+      if (!alive || !held || document.hidden) return;
+      await ac.resume(); if (state === 'film') await v.play();
+      if (!alive || !held) return;
+      held = false; last = 0; if (rec.state === 'paused') rec.resume(); $('we').hidden = true; awake(true);
+    };
+    const vis = () => document.hidden ? halt() : go().catch(() => { });
+    document.addEventListener('visibilitychange', vis); cleanup.push(() => document.removeEventListener('visibilitychange', vis));
+    ac.onstatechange = () => { if (ac.state !== 'running') halt(); };
+    v.onpause = () => { if (!v.ended) halt(); };
+    on('we', 'click', go);
+    v.onended = () => { state = 'end'; };
+    rec.start(2000); state = 'film'; await Promise.race([v.play(), broken]);
+    await Promise.race([broken, new Promise(ok => {
+      (function frame(now) {
+        if (!alive) return;
+        if (!held) {
+          draw();
+          if (state === 'end') { if (last) left -= Math.min(.1, (now - last) / 1000); last = now; if (left <= 0) return ok(); }
+        }
+        $('tm').textContent = held ? 'Angehalten' : `Video wird erstellt: ${mmss(v.currentTime)} von ${mmss(f.dur)}. Bitte die App geöffnet lassen.`;
+        requestAnimationFrame(frame);
+      })(performance.now());
+    })]);
+    state = 'done'; rec.stop(); await stopped; if (!alive) return;
+    awake(false); ac.close().catch(() => { });
+    const t = (rec.mimeType || type).split(';')[0], video = new Blob(chunks, { type: t });
+    if (!video.size) throw Error('Das Video ist leer.');
+    $('tm').textContent = 'Das Video ist fertig.'; $('bk').textContent = 'Zurück'; $('sh').hidden = false;
+    // Erst fertigstellen, dann teilen: Das iPad erlaubt Teilen nur direkt nach einem Tipp.
+    on('sh', 'click', () => shareFile(video, (f.title.replace(/[^\wäöüÄÖÜß -]/g, '') || 'Film') + (t.includes('webm') ? '.webm' : '.mp4')));
+  } catch (e) { if (!alive) return; await edit(f.id); throw e; }
 }
 
 /* ---------- Aufnahme ---------- */
@@ -324,7 +444,7 @@ async function record(id) {
     state = 'count'; app.firstElementChild.classList.add('live'); $('go').disabled = $('mi').disabled = true; awake(true);
     for (const n of [3, 2, 1]) { $('ct').textContent = n; await wait(1000); if (!alive) return; }
     $('ct').textContent = '';
-    const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const type = recType();
     rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128000 });
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     rec.onstop = () => { if (!discard) review(id, new Blob(chunks, { type: (rec.mimeType || type).split(';')[0] }), elapsed, cues); };
