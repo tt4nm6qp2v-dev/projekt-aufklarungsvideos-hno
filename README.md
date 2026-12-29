@@ -4,6 +4,7 @@ Web-App für Tablets (iPad, Samsung): Patienten sehen in der Wartezeit Aufkläru
 
 - **Patientenansicht:** Themenkacheln, Film im Vollbild mit Praxislogo und eingeblendeten Bildern
 - **Praxisbereich (PIN):** Themen verwalten, Skripte laden (.docx, .txt), Filme mit Teleprompter aufnehmen, Logo und Bereiche einstellen
+- **Sicherung beim Aufnehmen:** Die laufende Aufnahme wird alle paar Sekunden auf dem Gerät gesichert. Nach Neuladen oder Absturz bietet der Praxisbereich sie zum Wiederherstellen oder Verwerfen an.
 - **Übertragung:** alle Filme als ein Paket (`.avpaket`) auf andere Geräte, zugleich Sicherungskopie
 
 Filme, Skripte, Logo und PIN liegen nur im Browserspeicher des jeweiligen Geräts, nicht in diesem Projekt.
