@@ -106,8 +106,10 @@ async function pin() {
 
 /* ---------- Praxisbereich ---------- */
 async function admin() {
-  const s = await settings(), l = await films();
+  const s = await settings(), l = await films(), recs = await openRecs();
   show(`<header class="head"><h1>Praxisbereich</h1><button id="hm">Zur Patientenansicht</button></header><div class="body">
+  ${recs.length ? '<h2>Nicht übernommene Aufnahmen</h2><p class="hint">Diese Aufnahmen wurden unterbrochen, bevor sie übernommen wurden.</p>' : ''}${recs.map((r, i) => `<div class="item"><div><b>${esc(r.title)}</b><br><small>${esc(new Date(r.at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))} Uhr · ${mmss(r.dur)} Min.</small></div>
+  <div class="row"><button class="p" id="rs${i}">Wiederherstellen</button><button class="x" id="rx${i}">Verwerfen</button></div></div>`).join('')}
   <h2>Filme</h2>${l.map(f => `<div class="item"><div><b>${esc(f.title)}</b><br><small>${esc(f.area)} · ${f.hasVideo ? mmss(f.dur) + ' Min.' : 'noch kein Film'}${f.script ? ' · Skript vorhanden' : ''}</small></div>
   <label style="margin:0"><input type="checkbox" data-v="${f.id}" ${f.visible ? 'checked' : ''}> sichtbar</label>
   <div class="row"><button data-up="${f.id}" aria-label="Nach oben">↑</button><button data-e="${f.id}">Bearbeiten</button><button class="rec" data-r="${f.id}">Aufnehmen</button></div></div>`).join('')}
@@ -120,6 +122,7 @@ async function admin() {
   <div class="row">${logoImg(s)}<label class="btn" style="margin:0">Logo auswählen<input type="file" id="lg" accept="image/*"></label>${s.logo ? '<button class="x" id="lx">Logo entfernen</button>' : ''}</div>
   <p><button class="p" id="sv">Speichern</button></p><p class="hint" id="sp"></p></div>`);
   on('hm', 'click', home);
+  recs.forEach((r, i) => { on('rs' + i, 'click', () => restoreRec(r)); confirmTap('rx' + i, async () => { await dropRec(r.key); await admin(); }); });
   on('nw', 'click', async () => { const f = newFilm('Neues Thema', s.areas[0], (l.at(-1)?.order ?? 0) + 1); await save(f); edit(f.id); });
   on('sv', 'click', async () => { await put('meta', 'settings', { ...await settings(), practice: $('pr').value.trim() || DEFAULTS.practice, areas: $('ar').value.split('\n').map(x => x.trim()).filter(Boolean) }); toast('Gespeichert'); });
   on('lg', 'change', async e => { const x = e.target.files[0]; if (!x) return; await put('meta', 'settings', { ...await settings(), logo: await readLogo(x) }); await admin(); toast('Logo gespeichert'); });
@@ -273,6 +276,26 @@ function packButton(id, make, name) {
 }
 
 /* ---------- Aufnahme ---------- */
+// Laufende Aufnahmen liegen in Teilen im Speicher "blobs" unter "rec/<Aufnahme>/<Nummer>",
+// jeder Teil mit Film, Dauer und Bildzeiten bis dahin. So übersteht eine Aufnahme Neuladen und Absturz.
+const recRange = k => IDBKeyRange.bound(`rec/${k}`, `rec/${k}\uffff`);
+let saving = Promise.resolve(); // Teile werden streng nacheinander gesichert
+const dropRec = async key => { await saving; await tx('blobs', 'readwrite', o => o.delete(recRange(key + '/'))); };
+async function openRecs() {
+  const last = new Map();
+  for (const k of await tx('blobs', 'readonly', o => o.getAllKeys(recRange('')))) last.set(k.split('/')[1], k);
+  const recs = await Promise.all([...last].map(async ([key, k]) => ({ ...(await get('blobs', k)), key, first: k.endsWith('/000000') })));
+  return recs.filter(r => !r.first || r.blob.size > 5000); // nur der Dateikopf, noch kein Bild
+}
+async function restoreRec(r) {
+  const parts = (await tx('blobs', 'readonly', o => o.getAll(recRange(r.key + '/')))).map(p => p.blob);
+  let id = r.film;
+  if (!(await get('films', id))) { // Thema inzwischen gelöscht
+    const f = newFilm(r.title, (await settings()).areas[0] || DEFAULTS.areas[0], ((await films()).at(-1)?.order ?? 0) + 1); await save(f); id = f.id;
+  }
+  review(id, new Blob(parts, { type: parts[0].type.split(';')[0] }), r.dur, r.cues, r.key);
+}
+
 function prepare(id) {
   show(`<header class="head"><h1>Vor der Aufnahme</h1><button id="bk">Zurück</button></header><div class="body">
   <div class="tip"><h3>Ton</h3><ul><li>Am besten ein Ansteckmikrofon verwenden. Es sitzt nah am Mund und nimmt kaum Raumhall auf.</li><li>Ein Konferenzmikrofon reicht, wenn es direkt vor Ihnen steht. Vorher eine kurze Probe aufnehmen.</li><li>Fenster und Tür schließen, Telefon und Benachrichtigungen stumm schalten.</li></ul></div>
@@ -290,7 +313,7 @@ async function record(id) {
   <div class="bar ctl"><button id="bk">Abbrechen</button><button class="rec" id="go" disabled>Aufnahme starten</button><button id="pa" hidden>Pause</button><b id="tm">0:00</b>
   <label>Tempo<input type="range" id="sp" min="10" max="140" value="${pref.speed}"></label><label>Schrift<input type="range" id="sz" min="22" max="72" value="${pref.size}"></label>
   <label>Mikrofon<select id="mi"></select></label><label>Tonpegel<div id="lvl"><i id="lv"></i></div></label></div></div>`);
-  let stream, rec, ac, alive = true, state = 'idle', y = 72, elapsed = 0, last = 0, chunks = [], discard = false; const cues = new Map();
+  let stream, rec, ac, alive = true, state = 'idle', y = 72, elapsed = 0, last = 0, chunks = [], discard = false, hint = ''; const cues = new Map(), key = uid();
   const tx = $('tx'), stopAll = () => { alive = false; discard = true; if (rec && rec.state !== 'inactive') rec.stop(); stream?.getTracks().forEach(t => t.stop()); ac?.close().catch(() => { }); awake(false); };
   cleanup.push(stopAll);
   async function open(mic) {
@@ -298,10 +321,28 @@ async function record(id) {
     const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: mic ? { deviceId: { exact: mic } } : true });
     if (!alive) return s.getTracks().forEach(t => t.stop());
     stream = s; $('cam').srcObject = s;
+    for (const t of s.getTracks()) t.onended = () => { if (alive && stream === s) lost(); };
     ac ||= new (window.AudioContext || webkitAudioContext)(); ac.resume(); const an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(s).connect(an); analyser = an;
     const now = s.getAudioTracks()[0]?.getSettings().deviceId, ds = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
     if (!alive) return;
     $('mi').innerHTML = ds.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === now ? 'selected' : ''}>${esc(d.label || 'Mikrofon ' + (i + 1))}</option>`).join(''); $('go').disabled = false;
+  }
+  // Kamera oder Mikrofon ist weg, etwa durch einen Anruf
+  function lost() {
+    if (state === 'done') return;
+    if (state === 'idle' || state === 'count') { prepare(id); return toast('Kamera oder Mikrofon wurde unterbrochen. Bitte die Kamera neu öffnen.'); }
+    finish(LOST);
+  }
+  const LOST = 'Kamera oder Mikrofon wurde unterbrochen, zum Beispiel durch einen Anruf. Die Aufnahme bis dahin ist erhalten. Bitte das Ende prüfen.';
+  function finish(why = '') { hint ||= why; $('go').disabled = $('pa').disabled = true; state = 'done'; if (rec.state !== 'inactive') rec.stop(); }
+  // Fehler beim Sichern stoppen nur die Sicherung, die Aufnahme läuft im Arbeitsspeicher weiter
+  let safe = true, no = 0;
+  function secure(data) {
+    const part = { film: id, title: f.title, at: Date.now(), dur: elapsed, cues: [...cues].map(([n, c]) => [n, { ...c }]) }, k = `rec/${key}/${String(no++).padStart(6, '0')}`;
+    saving = saving.then(async () => {
+      if (!safe || discard) return;
+      await put('blobs', k, { ...part, blob: new Blob([await data.arrayBuffer()], { type: data.type || rec.mimeType }) });
+    }).catch(e => { console.error(e); if (safe && alive) toast('Die Aufnahme läuft weiter, wird aber nicht mehr zwischengespeichert. Bitte Speicherplatz prüfen.'); safe = false; });
   }
   let analyser; const buf = new Float32Array(1024), place = () => { tx.style.transform = `translateY(${y}px)`; }; place();
   function frame(now) {
@@ -314,31 +355,32 @@ async function record(id) {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  on('bk', 'click', () => prepare(id));
+  on('bk', 'click', async () => { stopAll(); await dropRec(key); prepare(id); });
   on('sz', 'input', e => { tx.style.fontSize = e.target.value + 'px'; });
   for (const k of ['sp', 'sz']) on(k, 'change', () => put('meta', 'prompter', { speed: +$('sp').value, size: +$('sz').value }));
   on('mi', 'change', e => open(e.target.value));
   on('pa', 'click', () => { if (state === 'rec') { rec.pause(); state = 'pause'; $('pa').textContent = 'Weiter'; } else { rec.resume(); state = 'rec'; $('pa').textContent = 'Pause'; } });
   on('go', 'click', async () => {
-    if (state !== 'idle') { $('go').disabled = true; state = 'done'; return rec.stop(); }
+    if (state !== 'idle') return finish();
     state = 'count'; app.firstElementChild.classList.add('live'); $('go').disabled = $('mi').disabled = true; awake(true);
     for (const n of [3, 2, 1]) { $('ct').textContent = n; await wait(1000); if (!alive) return; }
     $('ct').textContent = '';
     const type = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
-    rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128000 });
-    rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => { if (!discard) review(id, new Blob(chunks, { type: (rec.mimeType || type).split(';')[0] }), elapsed, cues); };
-    rec.onerror = () => toast('Die Aufnahme wurde unterbrochen.');
+    // Chrome gibt MP4-Daten nur an Schlüsselbildern heraus, ohne Vorgabe etwa alle 5 Sekunden
+    rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 5e6, audioBitsPerSecond: 128000, videoKeyFrameIntervalDuration: 2000 });
+    rec.ondataavailable = e => { if (e.data.size && !discard) { chunks.push(e.data); secure(e.data); } };
+    rec.onstop = () => { if (discard) return; if (state !== 'done') hint ||= LOST; review(id, new Blob(chunks, { type: (rec.mimeType || type).split(';')[0] }), elapsed, cues, key, hint); };
+    rec.onerror = () => { hint ||= 'Die Aufnahme wurde unterbrochen. Bitte das Ende prüfen.'; };
     rec.start(2000); state = 'rec'; $('go').disabled = false; $('go').textContent = 'Aufnahme beenden'; $('pa').hidden = false;
   });
   try { await open(); } catch (e) { if (alive) toast(e.name === 'NotAllowedError' ? 'Bitte den Zugriff auf Kamera und Mikrofon erlauben.' : 'Kamera oder Mikrofon nicht gefunden.'); }
 }
 
-function review(id, blob, dur, cues) {
-  show(`<div class="stage"><video id="v" playsinline controls style="height:calc(100% - 90px)"></video><div class="bar"><button class="p" id="ok">Film übernehmen</button><button id="ag">Verwerfen und neu aufnehmen</button><span>${mmss(dur)} Minuten</span></div></div>`);
+function review(id, blob, dur, cues, key, hint) {
+  show(`<div class="stage"><video id="v" playsinline controls style="height:calc(100% - 90px)"></video>${hint ? `<div class="bar top warn" role="alert">${esc(hint)}</div>` : ''}<div class="bar"><button class="p" id="ok">Film übernehmen</button><button id="ag">Verwerfen und neu aufnehmen</button><span>${mmss(dur)} Minuten</span></div></div>`);
   $('v').src = url(blob);
-  on('ok', 'click', async () => { $('ok').disabled = true; try { await storeVideo(id, blob, dur, cues); } catch (e) { $('ok').disabled = false; throw e; } toast('Film gespeichert'); edit(id); });
-  on('ag', 'click', () => record(id));
+  on('ok', 'click', async () => { $('ok').disabled = true; try { await storeVideo(id, blob, dur, cues); } catch (e) { $('ok').disabled = false; throw e; } await dropRec(key); toast('Film gespeichert'); edit(id); });
+  on('ag', 'click', async () => { await dropRec(key); record(id); });
 }
 
 /* ---------- Start ---------- */

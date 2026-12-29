@@ -45,3 +45,4 @@ textarea{min-height:300px}
 .stage.recd.live{background:#10181b}.stage.recd.live video{inset:auto 20px 150px auto;width:20%;height:auto;aspect-ratio:16/9;border-radius:10px;z-index:3}.stage.recd.live .prompt{background:none}
 .brand{display:flex;gap:22px;align-items:center;flex:1 1 300px}.logo{height:84px;max-width:260px;object-fit:contain;background:#fff;border-radius:12px;padding:8px}
 .stage .logo{position:absolute;top:calc(16px + env(safe-area-inset-top));right:20px;height:64px;max-width:200px;padding:6px;background:#ffffffd9;z-index:2;pointer-events:none}
+.bar.warn{background:var(--accent);font-weight:600}
