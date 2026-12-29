@@ -1,1 +1,23 @@
-# projekt-aufklarungsvideos-hno
+# Aufklärungsvideos HNO
+
+Web-App für Tablets (iPad, Samsung): Patienten sehen in der Wartezeit Aufklärungsfilme zu ihrer Behandlung. Die Filme ersetzen nicht das persönliche Gespräch.
+
+- **Patientenansicht:** Themenkacheln, Film im Vollbild mit Praxislogo und eingeblendeten Bildern
+- **Praxisbereich (PIN):** Themen verwalten, Skripte laden (.docx, .txt), Filme mit Teleprompter aufnehmen, Logo und Bereiche einstellen
+- **Übertragung:** alle Filme als ein Paket (`.avpaket`) auf andere Geräte, zugleich Sicherungskopie
+
+Filme, Skripte, Logo und PIN liegen nur im Browserspeicher des jeweiligen Geräts, nicht in diesem Projekt.
+
+## Einrichten
+
+Die Dateien brauchen eine https-Adresse (statisches Hosting, kein Build-Schritt). Adresse auf dem Tablet einmal öffnen und „Zum Home-Bildschirm“ wählen. Danach läuft die App ohne Netz.
+
+## Ändern
+
+- Nach jeder Änderung `VERSION` in `sw.js` erhöhen, sonst behalten die Tablets die alte Fassung.
+- Bildersammlung: Bilder in `bilder/` ablegen und in `bilder/liste.json` eintragen, Format `{"datei": "ohr.png", "name": "Ohr", "nachweis": "Urheber, Lizenz"}`.
+- Test: `node tests/test.js` (braucht Playwright mit Chromium und Python 3).
+
+## Stand
+
+Im Chromium-Browser mit simulierter Kamera getestet, noch nicht auf einem echten iPad oder Samsung-Tablet. Die Bildersammlung ist noch leer.
